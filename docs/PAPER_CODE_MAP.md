@@ -1,68 +1,54 @@
-# Paper-to-code and artifact map
+# Paper-to-Code & Artifact Map
 
-This map was constructed from the polished 20-page paper, the final driver
-notebook, saved run configurations/logs, master result tables, probability
-arrays, figure source arrays, and the active V6 implementation.
+This map links every methodological component, equation, table, and figure in **"From Preictal Signals to Onset-Adjacent EEG: Target-Space Seizure Forecasting with Conditional Diffusion"** to its implementation and verification artifacts in this repository.
 
-## Implementation
+## 1. Method & Model Components
 
-| Paper element | Active source | Evidence/output |
+| Manuscript Element | Active Source | Notes |
 |---|---|---|
-| Event windows, cohort mice, six horizons | `common/config.py` | `configs/paper_experiments.json`, `data/processed/summary.csv` |
-| CSV loading and 21 s event tensors | `common/datasets.py`, `common/v6_datasets.py` | `data/processed/{RT,VPM}/{mouse}/` |
-| Hann STFT, nFFT 128, hop 32, ≤60 Hz, 31×27 | `common/spectrogram.py` | tensors consumed by all classifiers/diffusion jobs |
-| EEG target/direct classifier | `common/classifier.py`, `scripts/train_classifier.py` | classifier summaries and `final_eval_probs.npz` |
-| Full-MM direct classifier | `common/classifier_mm.py`, `scripts/train_classifier_mm.py` | `classifiers_mm/.../final_eval_probs.npz` |
-| Cosine diffusion schedule | `common/diffusion.py` | V6 checkpoint configuration |
-| Cross-attention U-Net, spatial target tokens, past encoder, CFG, EMA, DDIM | `common/v6_diffusion.py` | per-seed configs/logs under `results/paper/artifacts/` |
-| SpecAugment, cross-mouse mixup, auxiliary losses, GRL mouse adversary | `common/v6_datasets.py`, `scripts/v6_train.py` | `configs/paper_experiments.json`; per-run `config.json` |
-| 6 horizons × 5 seeds orchestration | `scripts/v6_loop.py` queues `anchor_b02`, `anchor_vpm`, `anchor_eeg` | 120 per-seed final-evaluation artifacts |
-| Five-seed/80-target ensemble and bootstrap CIs | `scripts/v6_aggregate_results.py` | both `master_results.tsv` files and ensemble NPZs |
-| Quality-control audit | `scripts/v6_qc_audit.py` | compact audit/config/log evidence |
+| Cohorts (19 $Gnb1^{K78R/+}$ mice: RT, TC/`VPM`, External `GNB1`) & 6 horizons $h_0\text{–}h_5$ | `common/config.py` | On-disk `VPM` = manuscript **TC**; `GNB1` = **External EEG/EMG** |
+| Causal per-3-s-subwindow 100 Hz FIR anti-aliasing & event extraction (Sec. 2.2) | `scripts/prepare_data_aa.py`, `scripts/prepare_gnb1eeg.py` | Zero cross-boundary leakage across 3 s subwindows; resampled to 256 Hz |
+| Hann log-STFT representation, nFFT = 128, hop = 32, $\le 60\,\mathrm{Hz}$ ($31\times 27$, Eq. 1) | `common/spectrogram.py`, `common/v6_datasets.py` | EEG, EMG STFTs + time-binned $\mathrm{Ca}^{2+}$ map ($C=3$ thalamic, $C=2$ external) |
+| Preictal Token Encoder (`PastTokenEncoder`, 1.51M params, Sec. 2.4) | `common/v6_diffusion.py` | 32-ch stem, $3\times$ stride-2 blocks, $4\times 4$ 2D SinCos PE, $2\times$ 4-head self-attention |
+| 4-stage 2D U-Net Denoiser with Dual-FiLM & $\tanh$-gated Cross-Attention (32.56M / 34.20M total) | `common/v6_diffusion.py` | Channels 64→128→256→512; supports `xattn_film`, `xattn`, `film`, `concat` |
+| Clean-target ($x_0$) diffusion, Min-SNR-5 SWD weighting, spectral anchor, auxiliary CE/FM & GRL (Eqs. 2–5) | `common/diffusion.py`, `common/v6_diffusion.py`, `scripts/v6_train.py` | Cosine schedule ($T=1000$); `--pred_mode x0 --min_snr_gamma 5.0 --spec_loss_weight 0.5` |
+| Stochastic DDIM sampling & label-free ensemble scoring ($S=16 \times M=5 = 80$, $\hat{p}$, $\sigma_p$, Eq. 6) | `common/v6_diffusion.py`, `scripts/v6_train.py` | Default $K=25$, $\eta=0.2$, CFG $w=1.5$; test-time inputs are preictal $c$ + noise only |
+| Frozen target ResNet-18 ($f_\phi$, 11.30M params) & Direct ResNet-18 baselines (Pretrained & Scratch) | `common/classifier.py`, `common/classifier_mm.py`, `scripts/train_classifier*.py` | Strictly nested subject-disjoint `--val_mouse`; `--no_pretrained` for from-scratch |
+| EEGNet-8,2 direct baseline (2,434 params/seed) | `scripts/train_eegnet.py` | Compact temporal-spatial EEG CNN baseline |
+| Deterministic controls (`regress_target`, `regress_feature`, `direct_matched`) | `scripts/train_control.py` | Same U-Net / `PastTokenEncoder`, matched regularization & 5-seed ensembling |
+| Dual-Space Ensemble fusion (Eq. 7) | `scripts/evaluation/eval_stats_and_calibration.py` | Validation-standardized $z$-score fusion of Target-Space Diffusion & Direct ResNet-18 |
+| Within-subject random (RS) & chronological (TS) split builder | `scripts/make_splits.py` | Compares LOMO vs. event-level RS/TS splits (Supplementary Table S6) |
 
-## Numerical results
+---
 
-| Paper result | Reproduction source | Reproduction command |
+## 2. Tables & Quantitative Results
+
+| Manuscript Table | Description | Benchmark Artifact / Script |
 |---|---|---|
-| Event counts and class balance | processed `labels.csv` files | `python -m scripts.verify_paper_results` |
-| Table 4 target, direct and diffusion AUCs | saved held-out probability NPZs | `python -m scripts.verify_paper_results` |
-| RT/M238 master results | `results/paper/artifacts/v6_paper_RT_M238_mm_allh/master_results.tsv` | `python -m scripts.v6_aggregate_results --version v6_paper_RT_M238_mm_allh ...` |
-| TC/M710 master results | `results/paper/artifacts/v6_paper_VPM_M710_allh/master_results.tsv` | `python -m scripts.v6_aggregate_results --version v6_paper_VPM_M710_allh --region VPM ...` |
-| 24 paired delta-AUC tests | `results/paper/figure_data/figure8_delta_auc_statistics.tsv` (historical filename) | `python -m scripts.paper_figures.figure3_delta_auc_statistics` |
+| **Table 1** | 19-animal cohort event counts (3,498) & continuous recording durations (76.8 h) | `results/benchmark/continuous_1hz_eval.json`, `data/processed/summary.csv` |
+| **Table 2** | Architecture, training objective, and inference hyperparameters | `configs/nested_lomo_experiments.json`, `scripts/v6_train.py`, `common/v6_diffusion.py` |
+| **Table 3** | Strictly nested LOMO subject partitions across RT, TC, and External cohorts | `common/config.py` |
+| **Table 4** | 19-animal nested LOMO ROC AUC ($h_0\text{–}h_5$, Mean) & $h_0$ accuracy | `results/benchmark/nested_lomo_stats_and_calibration.json` (`scripts/verify_benchmark.py`) |
+| **Table 5** | Deterministic controls, component ablations & loss-weight sensitivity ($h_0$) | `results/benchmark/ablations_and_splits.json` |
+| **Table 6** | Three independent readout families (4 evaluators), LSD & PSD correlation ($h_0\text{–}h_5$) | `results/benchmark/spectral_and_readouts_thalamic.json` |
+| **Table 7** | Continuous 1-Hz seizure warning across thalamic (41.8 h) & external (35.0 h) streams | `results/benchmark/continuous_1hz_eval.json` |
+| **Table 8** | Model parameters, GFLOPs, single-GPU streaming ($B=1$) & batched ($B=64$) latency, VRAM | `results/benchmark/compute_cost.json` (`scripts/evaluation/measure_compute_cost.py`) |
+| **Tables S1–S4** | Per-animal AUCs, secondary metrics (AUPRC/Acc/Sens/Spec/F1), exact sign-flip $p$ & BH-FDR $q$ | `results/benchmark/nested_lomo_stats_and_calibration.json` |
+| **Table S5** | Probability calibration (raw & nested Platt ECE, Brier, MCE) & sample-spread uncertainty | `results/benchmark/nested_lomo_stats_and_calibration.json` |
+| **Table S6** | LOMO vs. event-level Random Split (RS) & Chronological Split (TS) | `results/benchmark/ablations_and_splits.json` |
+| **Table S7** | Inference sampler sensitivity ($w$, $K$, $\eta$) | `results/benchmark/sampler_sensitivity/` |
+| **Table S8** | Per-animal continuous 1-Hz monitoring metrics & Snyder $p$-values (19 mice) | `results/benchmark/continuous_1hz_eval.json` |
 
-## Figures
+---
 
-Final paper numbering differs from the historical local output filenames. The
-public scripts use the final numbering.
+## 3. Figures
 
-| Paper figure | Public source | Inputs | Output stem |
-|---|---|---|---|
-| Figure 1, conceptual pipeline | editable author source | `assets/editable_figures/Figure1_editable.pptx` | checked-in Figure 1 PNG |
-| Figure 2, architecture | editable author source | `assets/editable_figures/Figure2_editable.pptx` | checked-in Figure 2 PNG |
-| Figure 3, paired delta AUC | `scripts/paper_figures/figure3_delta_auc_statistics.py` | held-out direct/diffusion probabilities | `figure3_delta_auc_statistics` |
-| Figures 4–5, RT/TC ROC grids | `scripts/paper_figures/figure4_5_roc_performance.py` | held-out probabilities and target-alignment arrays | `figure4_*`, `figure5_*` |
-| Figures 6–7, generation quality | `scripts/paper_figures/figure6_7_generation_quality.py` | cached generation prototype arrays | `figure6_*`, `figure7_*` |
-| Figure 8, target-space diagnostics | `scripts/paper_figures/figure8_target_space_diagnostic.py` | cached target-space alignment arrays | `figure8_*` |
-
-Run every scripted panel with:
-
-```powershell
-python -m scripts.paper_figures.make_all_paper_figures
-```
-
-The cached diagnostic arrays were created from the five selected horizon-0
-checkpoints by `scripts/v6_make_generation_figure.py` using 50 DDIM steps,
-guidance scale 2, and seed 2026.
-
-## Exact final experiment identities
-
-| Cohort/method | Version/root | Fold | Validation mouse |
-|---|---|---|---|
-| RT full-MM diffusion | `v6_paper_RT_M238_mm_allh` | M238 | M229 |
-| RT EEG diffusion | `v6_paper_RT_M238_eeg_allh` | M238 | M229 |
-| RT EEG classifier | `v6_paper_RT_M238_eeg_classifiers_valauc` | M238 | implementation-preserved internal split |
-| RT full-MM classifier | `v6_rt_h0_fold_screen` | M238 | implementation-preserved internal split |
-| TC full-MM diffusion | `v6_paper_VPM_M710_allh` | M710 | M1079 |
-| TC EEG diffusion | `v6_paper_VPM_M710_eeg_allh` | M710 | M1079 |
-| TC EEG classifier | `v6_paper_VPM_M710_eeg_classifiers_valauc` | M710 | implementation-preserved internal split |
-| TC full-MM classifier | `v6_paper_VPM_classifiers` | M710 | implementation-preserved internal split |
+| Manuscript Figure | Content | Repository Asset |
+|---|---|---|
+| **Figure 1** | Target-space seizure-forecasting pipeline overview | `docs/figures/figure1_pipeline.png` |
+| **Figure 2** | Conditional Cross-Attention & Dual-FiLM U-Net architecture | `docs/figures/figure2_architecture.png` |
+| **Figure 3** | Strictly nested LOMO generalization across all 19 animals | `docs/figures/figure3_nested_lomo_19mice.png` |
+| **Figure 4** | Mechanism isolation, modality decomposition & uncertainty-guided selective accuracy | `docs/figures/figure4_ablations_and_modalities.png` |
+| **Figure 5** | Visual & spectral fidelity of generated 0–3 s post-onset EEG spectrograms | `docs/figures/figure5_target_visualizations.png` |
+| **Figure 6** | Classifier-independent target readouts & 7-band spectral error comparison | `docs/figures/figure6_independent_readouts.png` |
+| **Figure 7** | Continuous 1-Hz operational warning (76.8 h) & single-GPU latency Pareto | `docs/figures/figure7_continuous_and_latency.png` |

@@ -1,27 +1,14 @@
 # Provenance
 
-The public snapshot was assembled on 2026-07-27 from the authors'
-`final_version_for_paper` workspace, after comparing:
+## Experimental Cohorts
 
-- the polished 20-page paper PDF;
-- the final `run_final_rt_vpm_upgrade.ipynb` command driver;
-- the active V6 model/training/aggregation implementation;
-- all saved run configurations and training summaries;
-- both final master result tables;
-- all held-out classifier and ensemble probability arrays; and
-- all final figure inputs and author-editable Figure 1/2 sources.
+All recordings come from adult heterozygous $Gnb1^{K78R/+}$ mice exhibiting spontaneous absence-like spike-wave discharges (SWDs) recorded under Columbia University IACUC-approved protocols:
 
-The original local Git history predates the final V6 work: run configurations
-recorded commit `bda9a39`, but the V6 source and final artifacts were untracked
-in that old checkout. That SHA must not be interpreted as a complete source
-snapshot. The first commit of this clean repository is the authoritative
-public capture of the code/artifact combination used for this release.
+1. **Reticular Thalamic (RT) Multimodal Cohort ($n = 5$ mice: `M229`, `M233`, `M234`, `M237`, `M238`):** 10 recording sessions (24.0 h total), cortical EEG, nuchal EMG, and parvalbumin-positive ($\mathrm{PV}^+$) RT thalamic $\mathrm{Ca}^{2+}$ fiber photometry; 852 balanced event windows (426 ictal, 426 non-ictal).
+2. **Thalamocortical (TC, stored on disk as `VPM`) Multimodal Cohort ($n = 4$ mice: `M710`, `M711`, `M1079`, `M1080`):** 18 recording sessions (17.9 h total), cortical EEG, nuchal EMG, and $\mathrm{CaMKII}^+$ thalamocortical $\mathrm{Ca}^{2+}$ fiber photometry; 714 balanced event windows (357 ictal, 357 non-ictal).
+3. **External Chronic EEG/EMG Cohort (stored on disk as `GNB1`, $n = 10$ mice: `M157–M160`, `M170–M173`, `M708–M709`):** 10 chronic recordings (35.0 h evaluated across continuous sessions capped at 4.0 h/mouse for 1-Hz operational evaluation), cortical EEG and nuchal EMG with binary wakefulness/NREM vigilance-state annotations; 1,932 balanced event windows (966 ictal: 684 wakefulness, 282 NREM; 966 vigilance-state-matched non-ictal).
 
-Absolute local source paths in processed metadata were removed. Cohort and
-mouse identifiers, arrays, labels, probabilities, numerical values, and final
-training scripts were not altered. Historical artifact logs may retain path
-strings for traceability; these strings are metadata only and are not used by
-the snapshot verifier.
+## Artifact Scope & Hygiene
 
-The original classifier implementation and its acknowledged split convention
-were preserved exactly at the authors' request.
+- **Included in Git:** Active modeling, preprocessing, training, baseline, control, and evaluation code (`common/`, `scripts/`), processed 9-mouse thalamic event CSVs (`data/processed/`), compact weight-free JSON benchmark summaries (`results/benchmark/`), compact thalamic probability snapshots (`results/paper/`), and publication figures (`docs/figures/`).
+- **Excluded from Git:** Multi-gigabyte raw `.mat` recordings, trained model checkpoints (`*.pth`), intermediate training caches (`outputs/`), and local environment/cluster paths.

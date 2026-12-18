@@ -1,37 +1,8 @@
 """train_classifier_mm.py
 
-Train a multi-modal preictal/target classifier as a *fair baseline* for the
-multi-modal diffusion pipeline. Mirrors ``scripts/train_classifier.py`` but
-uses ``common.classifier_mm.MMClassifier`` (parameterised input channels)
-and a multi-modal spectrogram stack:
-
-    channel 0 : EEG  log1p STFT (per-sample min-max + resize to 224x224)
-    channel 1 : EMG  log1p STFT (per-sample min-max + resize)   [if --include_emg]
-    channel ? : Photo time-binned summary, broadcast across freq, then resize
-                                                                [if --include_photometry]
-
-The output classifier is what we compare the multi-modal diffusion pipeline
-against, controlling for input modalities. To keep the existing EEG-only
-artifacts intact, this script writes under
-
-    <out_root>/classifiers_mm/<REGION>/fold_<MOUSE>/<MODALITY_TAG>/<SUB>/
-
-where MODALITY_TAG is one of {eeg, eeg_emg, eeg_photo, eeg_emg_photo}
-(auto-derived from --include_emg / --include_photometry), and SUB is
-``target`` or ``horizon_<H>`` exactly like ``train_classifier.py``.
-
-Usage examples
---------------
-
-    # EEG+Photo preictal classifier at horizon 0 for VPM/M710:
-    python -m scripts.train_classifier_mm \
-        --region VPM --fold M710 --kind horizon --horizon_idx 0 \
-        --include_photometry
-
-    # Full multi-modal preictal classifier:
-    python -m scripts.train_classifier_mm \
-        --region RT --fold M234 --kind horizon --horizon_idx 0 \
-        --include_emg --include_photometry
+Train a multi-modal preictal/target classifier as a fair baseline for the
+multi-modal diffusion pipeline. Mirrors ``scripts/train_classifier.py`` using
+``common.classifier_mm.MMClassifier``.
 """
 
 from __future__ import annotations
@@ -40,7 +11,6 @@ import argparse
 import json
 import os
 import sys
-from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -53,7 +23,7 @@ from tqdm import tqdm
 
 from common.config import (
     HORIZONS, TARGET_SEC, OUTPUTS_ROOT, RT_REGION, REGIONS, DEFAULT_SEED,
-    CLASSIFIER_IMG_HW, mice_for_region,
+    CLASSIFIER_IMG_HW, mice_for_region, restrict_train_mice,
 )
 from common.datasets import extract_subwindow
 from common.spectrogram import signals_to_spectrograms
@@ -63,23 +33,11 @@ from common.v6_datasets import (
 )
 from common.classifier_mm import MMClassifier
 from common.loo_splits import fold_name
-
-
-# -----------------------------------------------------------------------------
-# Dataset
-# -----------------------------------------------------------------------------
+from scripts.train_classifier import _augment_img_batch
 
 
 def _per_sample_minmax_resize(x: np.ndarray, out_hw: tuple) -> np.ndarray:
-    """Per-sample min-max to [0,1] then bilinear resize to ``out_hw``.
-
-    x: [N, F, T] float32  ->  [N, H, W] float32.
-
-    Matches the normalization used by ``spec_to_classifier_input_np`` so
-    each modality channel is on the same numerical footing as the EEG
-    channel of the legacy EEG-only baseline.
-    """
-    t = torch.from_numpy(x.astype(np.float32))[:, None]  # [N,1,F,T]
+    t = torch.from_numpy(x.astype(np.float32))[:, None]
     N = t.shape[0]
     flat = t.view(N, -1)
     mn = flat.min(dim=1, keepdim=True).values
@@ -91,15 +49,6 @@ def _per_sample_minmax_resize(x: np.ndarray, out_hw: tuple) -> np.ndarray:
 
 
 class MultimodalSpecDataset(Dataset):
-    """One subwindow -> a [C_in, H, W] spectrogram stack + binary label.
-
-    Each channel is per-sample min-maxed and resized to CLASSIFIER_IMG_HW
-    (typically 224x224). No cross-sample statistics are used so train/val/
-    test splits can be built independently without leakage.
-
-    ``data_bank`` is the dict returned by ``load_mice_multimodal``.
-    """
-
     def __init__(
         self,
         data_bank: dict,
@@ -130,7 +79,7 @@ class MultimodalSpecDataset(Dataset):
             photo_chan = _photometry_summary_channel(photo_sub, F_dim, T_dim)
             chans.append(_per_sample_minmax_resize(photo_chan, out_hw))
 
-        self.X = np.stack(chans, axis=1).astype(np.float32)  # [N, C, H, W]
+        self.X = np.stack(chans, axis=1).astype(np.float32)
         self.labels = data_bank["labels"].astype(np.int64)
         self.n_channels = int(self.X.shape[1])
 
@@ -143,22 +92,16 @@ class MultimodalSpecDataset(Dataset):
         return x, y
 
 
-# -----------------------------------------------------------------------------
-# Helpers
-# -----------------------------------------------------------------------------
-
-
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--region", default=RT_REGION, choices=sorted(REGIONS.keys()))
-    p.add_argument("--fold", required=True,
-                   help="Held-out test mouse. Must be a member of --region's cohort.")
+    p.add_argument("--fold", required=True)
     p.add_argument("--kind", required=True, choices=["target", "horizon"])
-    p.add_argument("--horizon_idx", type=int, default=None,
-                   help="Horizon index 0..5 (required if --kind horizon)")
+    p.add_argument("--horizon_idx", type=int, default=None)
     p.add_argument("--include_emg", action="store_true")
     p.add_argument("--include_photometry", action="store_true")
     p.add_argument("--epochs", type=int, default=30)
+    p.add_argument("--min_epochs", type=int, default=1)
     p.add_argument("--batch_size", type=int, default=64)
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--weight_decay", type=float, default=1e-4)
@@ -167,12 +110,27 @@ def parse_args():
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p.add_argument("--num_workers", type=int, default=0)
     p.add_argument("--out_root", type=str, default=OUTPUTS_ROOT)
+    # Nested cross-validation & regularization options
+    p.add_argument("--val_mouse", type=str, default=None)
+    p.add_argument("--train_mice", type=str, default=None)
+    p.add_argument("--no_test_during_training", action="store_true")
+    p.add_argument("--skip_test_eval", action="store_true")
+    p.add_argument("--seed_subdir", action="store_true")
+    p.add_argument("--keep_last_batch", action="store_true")
+    p.add_argument("--augment", action="store_true")
+    p.add_argument("--mixup_alpha", type=float, default=0.0)
+    p.add_argument("--label_smoothing", type=float, default=0.0)
+    p.add_argument("--no_pretrained", action="store_true",
+                   help="Train ResNet-18 from random initialization instead of ImageNet weights.")
+    p.add_argument("--no_save_ckpt", action="store_true",
+                   help="Skip saving best.pth weights (still writes summary.json and final_eval_probs.npz).")
     args = p.parse_args()
     region_mice = mice_for_region(args.region)
     if args.fold not in region_mice:
-        raise SystemExit(
-            f"--fold {args.fold} not in region {args.region} cohort {region_mice}"
-        )
+        raise SystemExit(f"--fold {args.fold} not in region {args.region} cohort {region_mice}")
+    if args.val_mouse is not None:
+        if args.val_mouse == args.fold or args.val_mouse not in region_mice:
+            raise SystemExit(f"--val_mouse {args.val_mouse} must be a non-test mouse of {region_mice}")
     return args
 
 
@@ -228,11 +186,6 @@ def evaluate(model, loader, device) -> dict:
     return {"acc": acc, "auc": auc}
 
 
-# -----------------------------------------------------------------------------
-# Main
-# -----------------------------------------------------------------------------
-
-
 def main():
     args = parse_args()
     torch.manual_seed(args.seed)
@@ -241,32 +194,29 @@ def main():
     (start_sec, end_sec), sub_name = resolve_window(args)
     region_mice = mice_for_region(args.region)
     train_mice = [m for m in region_mice if m != args.fold]
+    if args.val_mouse is not None:
+        train_mice = [m for m in train_mice if m != args.val_mouse]
+    train_mice = restrict_train_mice(train_mice, args.train_mice)
     test_mouse = args.fold
     tag = modality_tag(args)
 
-    print(f"[region={args.region} fold={args.fold}] kind={args.kind} "
-          f"window=({start_sec},{end_sec})s modality={tag}")
-    print(f"  train mice: {train_mice}")
-    print(f"  test  mouse: {test_mouse}")
+    print(f"[region={args.region} fold={args.fold}] kind={args.kind} window=({start_sec},{end_sec})s modality={tag}")
+    print(f"  train mice: {train_mice} | val_mouse: {args.val_mouse} | skip_test={args.skip_test_eval}")
 
     bank_tr_full = load_mice_multimodal(
         train_mice, region=args.region,
         include_emg=args.include_emg, include_photometry=args.include_photometry,
     )
-    bank_test = load_mice_multimodal(
-        [test_mouse], region=args.region,
-        include_emg=args.include_emg, include_photometry=args.include_photometry,
-    )
-
-    tr_idx, va_idx = make_splits(len(bank_tr_full["labels"]), args.val_frac, args.seed)
-    bank_tr = {k: v[tr_idx] for k, v in bank_tr_full.items()}
-    bank_va = {k: v[va_idx] for k, v in bank_tr_full.items()}
-
-    print(f"  rows: train={len(bank_tr['labels'])} val={len(bank_va['labels'])} "
-          f"test={len(bank_test['labels'])}")
-    print(f"  train pos rate: {bank_tr['labels'].mean():.3f}, "
-          f"val pos rate: {bank_va['labels'].mean():.3f}, "
-          f"test pos rate: {bank_test['labels'].mean():.3f}")
+    if args.val_mouse is not None:
+        bank_tr = bank_tr_full
+        bank_va = load_mice_multimodal(
+            [args.val_mouse], region=args.region,
+            include_emg=args.include_emg, include_photometry=args.include_photometry,
+        )
+    else:
+        tr_idx, va_idx = make_splits(len(bank_tr_full["labels"]), args.val_frac, args.seed)
+        bank_tr = {k: v[tr_idx] for k, v in bank_tr_full.items()}
+        bank_va = {k: v[va_idx] for k, v in bank_tr_full.items()}
 
     train_ds = MultimodalSpecDataset(
         bank_tr, start_sec, end_sec, args.include_emg, args.include_photometry,
@@ -274,53 +224,83 @@ def main():
     val_ds = MultimodalSpecDataset(
         bank_va, start_sec, end_sec, args.include_emg, args.include_photometry,
     )
-    test_ds = MultimodalSpecDataset(
-        bank_test, start_sec, end_sec, args.include_emg, args.include_photometry,
-    )
     n_channels = train_ds.n_channels
-    print(f"  n_input_channels={n_channels}")
 
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True,
-                              num_workers=args.num_workers, drop_last=True)
+    train_loader = DataLoader(
+        train_ds, batch_size=args.batch_size, shuffle=True,
+        num_workers=args.num_workers, drop_last=(not args.keep_last_batch),
+    )
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False,
                             num_workers=args.num_workers)
-    test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False,
-                             num_workers=args.num_workers)
+
+    if not args.skip_test_eval:
+        bank_test = load_mice_multimodal(
+            [test_mouse], region=args.region,
+            include_emg=args.include_emg, include_photometry=args.include_photometry,
+        )
+        test_ds = MultimodalSpecDataset(
+            bank_test, start_sec, end_sec, args.include_emg, args.include_photometry,
+        )
+        test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False,
+                                 num_workers=args.num_workers)
+        n_test = int(len(bank_test["labels"]))
+        pos_rate_test = float(bank_test["labels"].mean())
+    else:
+        test_loader = None
+        n_test = 0
+        pos_rate_test = float("nan")
+
+    print(f"  rows: train={len(bank_tr['labels'])} val={len(bank_va['labels'])} test={n_test}")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = MMClassifier(
-        n_classes=2, pretrained=True, in_channels=n_channels,
-    ).to(device)
+    model = MMClassifier(n_classes=2, pretrained=(not args.no_pretrained), in_channels=n_channels).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
-    criterion = nn.CrossEntropyLoss()
+    criterion = nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
 
     out_dir = os.path.join(
         args.out_root, "classifiers_mm", args.region, fold_name(args.fold), tag, sub_name,
     )
+    if args.seed_subdir:
+        out_dir = os.path.join(out_dir, f"seed_{args.seed}")
     os.makedirs(out_dir, exist_ok=True)
     log_path = os.path.join(out_dir, "training_log.csv")
     with open(log_path, "w") as f:
         f.write("epoch,train_loss,val_acc,val_auc,test_acc,test_auc,lr\n")
 
     best_val = -1.0
+    best_ep = 0
     wait = 0
     best_state = None
     for ep in range(1, args.epochs + 1):
         model.train()
         losses = []
-        for x, y in tqdm(train_loader, desc=f"[{tag}/{args.fold}/{sub_name}] ep {ep}/{args.epochs}"):
-            x = x.to(device); y = y.to(device)
+        for x, y in tqdm(train_loader, desc=f"[{tag}/{args.fold}/{sub_name}] ep {ep}/{args.epochs}", disable=True):
+            x = x.to(device)
+            y = y.to(device)
+            if args.augment:
+                x = _augment_img_batch(x)
             opt.zero_grad()
-            logits = model(x)
-            loss = criterion(logits, y)
+            if args.mixup_alpha > 0.0 and x.shape[0] > 1:
+                lam = float(np.random.beta(args.mixup_alpha, args.mixup_alpha))
+                perm = torch.randperm(x.shape[0], device=device)
+                x_mix = lam * x + (1.0 - lam) * x[perm]
+                logits = model(x_mix)
+                loss = lam * criterion(logits, y) + (1.0 - lam) * criterion(logits, y[perm])
+            else:
+                logits = model(x)
+                loss = criterion(logits, y)
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             losses.append(loss.item())
         sched.step()
+
         val_m = evaluate(model, val_loader, device)
-        test_m = evaluate(model, test_loader, device)
+        if args.skip_test_eval or args.no_test_during_training:
+            test_m = {"acc": float("nan"), "auc": float("nan")}
+        else:
+            test_m = evaluate(model, test_loader, device)
         lr_now = float(sched.get_last_lr()[0])
         train_loss = float(np.mean(losses))
         print(f"  ep {ep}: train_loss={train_loss:.4f} "
@@ -330,41 +310,51 @@ def main():
             f.write(f"{ep},{train_loss:.6f},{val_m['acc']:.4f},{val_m['auc']:.4f},"
                     f"{test_m['acc']:.4f},{test_m['auc']:.4f},{lr_now:.6e}\n")
         val_score = float(val_m["auc"]) if np.isfinite(val_m["auc"]) else -1.0
-        if val_score > best_val + 1e-6:
+        if ep >= args.min_epochs and val_score > best_val + 1e-6:
             best_val = val_score
+            best_ep = ep
             wait = 0
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-        else:
+        elif ep >= args.min_epochs:
             wait += 1
             if wait >= args.patience:
-                print(f"  early stopping at epoch {ep} (best val_auc={best_val:.3f})")
+                print(f"  early stopping at epoch {ep} (best val_auc={best_val:.3f} @ ep {best_ep})")
                 break
 
     if best_state is not None:
         model.load_state_dict(best_state)
     val_y, val_probs = collect_probs(model, val_loader, device)
-    test_y, test_probs = collect_probs(model, test_loader, device)
-    final_test = evaluate(model, test_loader, device)
     final_val = evaluate(model, val_loader, device)
-    print(f"  [best] val_acc={final_val['acc']:.3f} val_auc={final_val['auc']:.3f} "
+    if not args.skip_test_eval:
+        test_y, test_probs = collect_probs(model, test_loader, device)
+        final_test = evaluate(model, test_loader, device)
+    else:
+        test_y = np.array([], dtype=np.int64)
+        test_probs = np.array([], dtype=np.float32)
+        final_test = {"acc": float("nan"), "auc": float("nan")}
+    print(f"  [best ep {best_ep}] val_acc={final_val['acc']:.3f} val_auc={final_val['auc']:.3f} "
           f"test_acc={final_test['acc']:.3f} test_auc={final_test['auc']:.3f}")
 
     ckpt_path = os.path.join(out_dir, "best.pth")
-    torch.save({
-        "model_state_dict": model.state_dict(),
-        "args": vars(args),
-        "region": args.region,
-        "fold": args.fold,
-        "kind": args.kind,
-        "horizon_idx": args.horizon_idx,
-        "window_sec": [start_sec, end_sec],
-        "modality_tag": tag,
-        "in_channels": n_channels,
-        "val_metrics": final_val,
-        "test_metrics": final_test,
-        "selection_metric": "val_auc",
-        "best_val_auc": best_val,
-    }, ckpt_path)
+    if not args.no_save_ckpt:
+        torch.save({
+            "model_state_dict": model.state_dict(),
+            "args": vars(args),
+            "region": args.region,
+            "fold": args.fold,
+            "val_mouse": args.val_mouse,
+            "train_mice": train_mice,
+            "kind": args.kind,
+            "horizon_idx": args.horizon_idx,
+            "window_sec": [start_sec, end_sec],
+            "modality_tag": tag,
+            "in_channels": n_channels,
+            "val_metrics": final_val,
+            "test_metrics": final_test,
+            "selection_metric": "val_auc",
+            "best_val_auc": best_val,
+            "best_epoch": best_ep,
+        }, ckpt_path)
     np.savez(
         os.path.join(out_dir, "final_eval_probs.npz"),
         val_y=val_y.astype(np.int64),
@@ -376,6 +366,10 @@ def main():
         json.dump({
             "region": args.region,
             "fold": args.fold,
+            "val_mouse": args.val_mouse,
+            "train_mice": train_mice,
+            "seed": args.seed,
+            "pretrained": (not args.no_pretrained),
             "kind": args.kind,
             "horizon_idx": args.horizon_idx,
             "modality_tag": tag,
@@ -387,13 +381,14 @@ def main():
             "test": final_test,
             "n_train": int(len(bank_tr["labels"])),
             "n_val": int(len(bank_va["labels"])),
-            "n_test": int(len(bank_test["labels"])),
-            "pos_rate_test": float(bank_test["labels"].mean()),
+            "n_test": n_test,
+            "pos_rate_test": pos_rate_test,
             "selection_metric": "val_auc",
             "best_val_auc": float(best_val),
-            "ckpt": ckpt_path,
+            "best_epoch": best_ep,
+            "ckpt": None if args.no_save_ckpt else ckpt_path,
         }, f, indent=2)
-    print(f"  saved -> {ckpt_path}")
+    print(f"  saved -> {out_dir}")
 
 
 if __name__ == "__main__":

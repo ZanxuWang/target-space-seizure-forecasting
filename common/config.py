@@ -69,6 +69,7 @@ CLASSIFIER_IMG_HW: tuple = (224, 224)
 # =============================================================================
 DATA_ROOT: str = os.path.dirname(os.path.abspath(__file__))
 DATA_ROOT = os.path.abspath(os.path.join(DATA_ROOT, "..", "data", "processed"))
+DATA_ROOT = os.path.abspath(os.environ.get("TSSF_DATA_ROOT", DATA_ROOT))
 
 RT_REGION: str = "RT"
 RT_MICE: list = ["M229", "M233", "M234", "M237", "M238"]
@@ -76,11 +77,21 @@ RT_MICE: list = ["M229", "M233", "M234", "M237", "M238"]
 VPM_REGION: str = "VPM"
 VPM_MICE: list = ["M710", "M711", "M1079", "M1080"]
 
+GNB1_REGION: str = "GNB1"
+GNB1_MICE: list = ["M157", "M158", "M159", "M160", "M170", "M171", "M172", "M173", "M708", "M709"]
+
 # First-class region concept so train scripts can take --region and stay generic.
 REGIONS: dict = {
     RT_REGION: RT_MICE,
     VPM_REGION: VPM_MICE,
 }
+if os.environ.get("TSSF_ENABLE_GNB1") == "1":
+    REGIONS[GNB1_REGION] = GNB1_MICE
+if os.environ.get("TSSF_ENABLE_SPLITS") == "1":
+    for _cohort, _mice in (("RT", RT_MICE), ("VPM", VPM_MICE)):
+        for _kind in ("RS", "TS"):
+            _r = f"{_cohort}_{_kind}"
+            REGIONS[_r] = [f"A_{_r}_VAL"] + list(_mice) + [f"Z_{_r}_TEST"]
 
 
 def mice_for_region(region: str) -> list:
@@ -103,6 +114,36 @@ def pick_val_mouse(region: str, fold: str) -> str:
     if not candidates:
         raise ValueError(f"No non-fold mice available for region={region} fold={fold}")
     return candidates[0]
+
+
+def pick_inner_val_mouse(region: str, fold: str, seed_idx: int = 0, mode: str = "fixed") -> str:
+    """Nested inner validation mouse selector.
+
+    - ``mode='fixed'``: always returns ``pick_val_mouse(region, fold)``.
+    - ``mode='rotate'``: rotates deterministically across all non-test mice
+      using ``candidates[seed_idx % len(candidates)]`` so an ensemble across
+      seeds covers all non-test animals for both training and validation while
+      keeping ``fold`` (the outer test mouse) strictly untouched.
+    """
+    mice = mice_for_region(region)
+    candidates = sorted(m for m in mice if m != fold)
+    if not candidates:
+        raise ValueError(f"No non-fold mice available for region={region} fold={fold}")
+    if mode == "fixed":
+        return candidates[0]
+    if mode == "rotate":
+        return candidates[int(seed_idx) % len(candidates)]
+    raise ValueError(f"Unknown inner val mode {mode!r}")
+
+
+def restrict_train_mice(default: list, override=None) -> list:
+    """Optionally restrict a fold's gradient-training mice to an explicit subset."""
+    if not override:
+        return list(default)
+    req = [m.strip() for m in str(override).split(",") if m.strip()]
+    if not req or len(set(req)) != len(req) or any(m not in default for m in req):
+        raise SystemExit(f"--train_mice {override!r}: give distinct mice from {list(default)}")
+    return [m for m in default if m in req]
 
 # Pipeline version. Bumping this string redirects all artifacts (classifier,
 # diffusion, inference checkpoints/logs/npz files) into a fresh subdir of

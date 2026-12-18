@@ -1,0 +1,101 @@
+{
+  "paper_title": "From Preictal Signals to Onset-Adjacent EEG: Target-Space Seizure Forecasting with Conditional Diffusion",
+  "sampling_rate_hz": 256,
+  "antialiasing": {
+    "method": "causal_per_subwindow_zero_phase_fir",
+    "window": "kaiser",
+    "cutoff_hz": 100.0,
+    "subwindow_seconds": 3.0
+  },
+  "target_seconds": [0, 3],
+  "horizons_seconds": {
+    "h0": [-3, 0],
+    "h1": [-6, -3],
+    "h2": [-9, -6],
+    "h3": [-12, -9],
+    "h4": [-15, -12],
+    "h5": [-18, -15]
+  },
+  "cohorts": {
+    "RT": {
+      "paper_label": "RT Thalamic",
+      "mice": ["M229", "M233", "M234", "M237", "M238"],
+      "modalities": ["EEG", "EMG", "Ca2+_photometry"],
+      "events_total": 852
+    },
+    "VPM": {
+      "paper_label": "TC Thalamic",
+      "mice": ["M710", "M711", "M1079", "M1080"],
+      "modalities": ["EEG", "EMG", "Ca2+_photometry"],
+      "events_total": 714
+    },
+    "GNB1": {
+      "paper_label": "External EEG/EMG",
+      "mice": ["M157", "M158", "M159", "M160", "M170", "M171", "M172", "M173", "M708", "M709"],
+      "modalities": ["EEG", "EMG"],
+      "events_total": 1932
+    }
+  },
+  "cross_validation": {
+    "protocol": "strictly_nested_leave_one_mouse_out",
+    "seeds": [0, 1, 2, 3, 4],
+    "rotating_inner_val_mouse": true,
+    "target_classifier_excludes_val_and_test": true
+  },
+  "stft": {
+    "window": "hann",
+    "n_fft": 128,
+    "hop_length": 32,
+    "maximum_frequency_hz": 60,
+    "output_shape": [31, 27]
+  },
+  "diffusion": {
+    "prediction_mode": "x0",
+    "conditioning_mode": "xattn_film",
+    "positional_encoding": "2d_sincos",
+    "base_channels": 64,
+    "depth": 4,
+    "stage_channels": [64, 128, 256, 512],
+    "time_embedding_dim": 256,
+    "token_dim": 256,
+    "past_encoder_depth": 3,
+    "past_self_attention_layers": 2,
+    "timesteps": 1000,
+    "noise_schedule": "cosine",
+    "frequency_weight_mode": "swd_harmonic",
+    "min_snr_gamma": 5.0,
+    "conditioning_dropout": 0.10,
+    "loss_weights": {
+      "x0_min_snr": 1.0,
+      "spectral_anchor": 0.5,
+      "target_cross_entropy": 1.0,
+      "feature_matching": 2.5,
+      "aux_noise_decay": true,
+      "past_cross_entropy": 0.5,
+      "mouse_adversarial": 0.1
+    },
+    "optimizer": {
+      "name": "AdamW",
+      "lr": 1e-4,
+      "weight_decay": 0.01,
+      "batch_size": 64,
+      "ema_decay": 0.99,
+      "ema_warmup": true
+    },
+    "augmentation": {
+      "specaugment": true,
+      "mixup_probability": 0.5,
+      "mixup_alpha": 0.4,
+      "cross_mouse_mixup": true
+    },
+    "inference": {
+      "sampler": "stochastic_ddim",
+      "ddim_steps": 25,
+      "ddim_eta": 0.2,
+      "guidance_scale": 1.5,
+      "samples_per_seed": 16,
+      "ensemble_seeds": 5,
+      "generated_targets_per_event": 80
+    }
+  }
+}

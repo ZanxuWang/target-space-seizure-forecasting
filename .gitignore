@@ -6,17 +6,24 @@ __pycache__/
 .vscode/
 .DS_Store
 
-# Full retraining products are intentionally not versioned.
+# Model weights and training outputs are intentionally excluded from Git.
 outputs/
 *.pth
 *.pt
 *.ckpt
 
-# Recreated locally by the one-command snapshot workflow.
+# Generated locally by preprocessing and snapshot reproduction scripts.
+data/processed_aa/
+data/processed_linear_check/
+data/processed_meta/
+data/splits_aa/
+data/gnb1eeg_aa/
+data/gnb1eeg_aa_unmatched/
+data/gnb1eeg_meta/
 results/paper/reproduced_figures/
 results/paper/generated_target_artifacts/
 
-# Local scratch files.
+# Local scratch files and logs.
 tmp/
 scratch/
 *.log

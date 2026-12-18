@@ -1,0 +1,140 @@
+{
+  "gpu": "NVIDIA L40S",
+  "unet_params": 34200912,
+  "resnet18_params": 11302082,
+  "eegnet_params": 2434,
+  "rows": [
+    {
+      "model": "EEGNet-8,2 (1 seed)",
+      "params": 2434,
+      "params_M": 0.002,
+      "gflops_per_event": 0.005,
+      "latency_b1_median_ms": 0.2,
+      "latency_b1_p90_ms": 0.21,
+      "latency_b64_per_event_ms": 0.003,
+      "peak_vram_b1_mb": 403.3,
+      "peak_vram_b64_mb": 529.5
+    },
+    {
+      "model": "EEGNet-8,2 (5-seed ensemble)",
+      "params": 12170,
+      "params_M": 0.012,
+      "gflops_per_event": 0.025,
+      "latency_b1_median_ms": 0.89,
+      "latency_b1_p90_ms": 0.89,
+      "latency_b64_per_event_ms": 0.014,
+      "peak_vram_b1_mb": 403.3,
+      "peak_vram_b64_mb": 529.5
+    },
+    {
+      "model": "Direct ResNet18 MM (1 seed)",
+      "params": 11308354,
+      "params_M": 11.308,
+      "gflops_per_event": 3.627,
+      "latency_b1_median_ms": 1.05,
+      "latency_b1_p90_ms": 1.06,
+      "latency_b64_per_event_ms": 0.102,
+      "peak_vram_b1_mb": 409.1,
+      "peak_vram_b64_mb": 791.2
+    },
+    {
+      "model": "Direct ResNet18 MM (5-seed ensemble)",
+      "params": 56541770,
+      "params_M": 56.542,
+      "gflops_per_event": 18.137,
+      "latency_b1_median_ms": 4.81,
+      "latency_b1_p90_ms": 4.83,
+      "latency_b64_per_event_ms": 0.511,
+      "peak_vram_b1_mb": 409.1,
+      "peak_vram_b64_mb": 791.3
+    },
+    {
+      "model": "Deterministic Target Regression (1 seed)",
+      "params": 45502994,
+      "params_M": 45.503,
+      "gflops_per_event": 5.033,
+      "latency_b1_median_ms": 9.61,
+      "latency_b1_p90_ms": 9.65,
+      "latency_b64_per_event_ms": 0.237,
+      "peak_vram_b1_mb": 527.8,
+      "peak_vram_b64_mb": 804.7
+    },
+    {
+      "model": "Deterministic Target Regression (5-seed ensemble)",
+      "params": 227514970,
+      "params_M": 227.515,
+      "gflops_per_event": 25.166,
+      "latency_b1_median_ms": 47.71,
+      "latency_b1_p90_ms": 47.86,
+      "latency_b64_per_event_ms": 1.045,
+      "peak_vram_b1_mb": 527.8,
+      "peak_vram_b64_mb": 804.7
+    },
+    {
+      "model": "Target Diffusion (K=10, S=4, M=1, CFG=1.5)",
+      "params": 45502994,
+      "params_M": 45.503,
+      "gflops_per_event": 134.362,
+      "latency_b1_median_ms": 160.07,
+      "latency_b1_p90_ms": 160.58,
+      "latency_b64_per_event_ms": 7.397,
+      "peak_vram_b1_mb": 532.2,
+      "peak_vram_b64_mb": 2019.5
+    },
+    {
+      "model": "Target Diffusion (K=10, S=8, M=1, CFG=1.5)",
+      "params": 45502994,
+      "params_M": 45.503,
+      "gflops_per_event": 268.724,
+      "latency_b1_median_ms": 159.61,
+      "latency_b1_p90_ms": 159.88,
+      "latency_b64_per_event_ms": 14.843,
+      "peak_vram_b1_mb": 531.1,
+      "peak_vram_b64_mb": 2022.0
+    },
+    {
+      "model": "Target Diffusion (K=25, S=8, M=1, CFG=1.5)",
+      "params": 45502994,
+      "params_M": 45.503,
+      "gflops_per_event": 628.645,
+      "latency_b1_median_ms": 394.49,
+      "latency_b1_p90_ms": 395.12,
+      "latency_b64_per_event_ms": 35.398,
+      "peak_vram_b1_mb": 531.1,
+      "peak_vram_b64_mb": 2022.0
+    },
+    {
+      "model": "Target Diffusion (K=25, S=16, M=1, CFG=1.5)",
+      "params": 45502994,
+      "params_M": 45.503,
+      "gflops_per_event": 1257.29,
+      "latency_b1_median_ms": 398.02,
+      "latency_b1_p90_ms": 398.39,
+      "latency_b64_per_event_ms": 70.911,
+      "peak_vram_b1_mb": 545.0,
+      "peak_vram_b64_mb": 2026.9
+    },
+    {
+      "model": "Target Diffusion (K=25, S=16, M=5, CFG=1.5)",
+      "params": 227514970,
+      "params_M": 227.515,
+      "gflops_per_event": 6286.45,
+      "latency_b1_median_ms": 1980.97,
+      "latency_b1_p90_ms": 1983.16,
+      "latency_b64_per_event_ms": 354.447,
+      "peak_vram_b1_mb": 545.1,
+      "peak_vram_b64_mb": 2026.9
+    },
+    {
+      "model": "Target Diffusion (K=50, S=16, M=5, CFG=2.0)",
+      "params": 227514970,
+      "params_M": 227.515,
+      "gflops_per_event": 12285.125,
+      "latency_b1_median_ms": 3945.69,
+      "latency_b1_p90_ms": 3950.65,
+      "latency_b64_per_event_ms": 696.521,
+      "peak_vram_b1_mb": 545.1,
+      "peak_vram_b64_mb": 2026.9
+    }
+  ]
+}

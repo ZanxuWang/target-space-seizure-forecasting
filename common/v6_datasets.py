@@ -218,6 +218,8 @@ class V6MultimodalDataset(Dataset):
         aug_max_freq_width: int = 6,
         aug_time_masks: int = 2,
         aug_max_time_width: int = 4,
+        emg_mean: Optional[float] = None,
+        emg_std: Optional[float] = None,
     ):
         self.norm_mode = norm_mode
         self.include_emg = include_emg
@@ -258,18 +260,23 @@ class V6MultimodalDataset(Dataset):
 
         # --- EMG STFT past as extra past channel ---
         past_chans = [cond_specs_n.astype(np.float32)[:, None]]
+        self.emg_mean = None
+        self.emg_std = None
         if include_emg:
             emg = data_bank["emg"]
             emg_cond = extract_subwindow(emg, *cond_range)
             emg_specs = signals_to_spectrograms(emg_cond)
             if norm_mode == "global":
-                emg_full = np.concatenate(
-                    [emg_specs, signals_to_spectrograms(extract_subwindow(emg, *target_range))],
-                    axis=2,
-                )
-                emg_mean = float(np.mean(emg_full))
-                emg_std = float(np.std(emg_full)) or 1.0
-                emg_specs_n = (emg_specs - emg_mean) / emg_std
+                if emg_mean is None or emg_std is None:
+                    emg_full = np.concatenate(
+                        [emg_specs, signals_to_spectrograms(extract_subwindow(emg, *target_range))],
+                        axis=2,
+                    )
+                    emg_mean = float(np.mean(emg_full))
+                    emg_std = float(np.std(emg_full)) or 1.0
+                self.emg_mean = float(emg_mean)
+                self.emg_std = float(emg_std) if float(emg_std) > 1e-8 else 1.0
+                emg_specs_n = (emg_specs - self.emg_mean) / self.emg_std
             else:
                 emg_specs_n = per_sample_zscore(emg_specs)
             past_chans.append(emg_specs_n.astype(np.float32)[:, None])
